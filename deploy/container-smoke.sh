@@ -41,11 +41,27 @@ start() {
 
 wp() { docker exec "$container" wp --path=/var/www/html --allow-root "$@"; }
 start culturinfo:test-before
+
+# La versión anterior del seed podía ocultar un fallo del instalador en su
+# tubería a tail. La migración debe partir de un sitio con el plugin real.
+if ! docker exec "$container" test -s /var/www/html/wp-content/plugins/independent-analytics/iawp.php; then
+  echo "Completando el plugin Independent Analytics del sitio de prueba"
+  docker logs "$container" 2>&1 | grep -i -A4 -B4 'independent analytics\|independent-analytics' || true
+  curl -fSsL --retry 3 --max-time 45 \
+    https://downloads.wordpress.org/plugin/independent-analytics.2.18.0.zip \
+    -o "$base_dir/independent-analytics.zip"
+  docker cp "$base_dir/independent-analytics.zip" "$container:/tmp/independent-analytics.zip"
+  wp plugin install /tmp/independent-analytics.zip --activate
+fi
+docker exec "$container" test -s /var/www/html/wp-content/plugins/independent-analytics/iawp.php
+wp plugin is-active independent-analytics
+
 post_id=$(wp post create --post_title='Artículo de migración' --post_status=publish --porcelain)
 docker stop -t 30 "$container"
 docker rm "$container"
 
 start culturinfo:test-after
+wp plugin is-active independent-analytics
 [[ $(wp core version) == '7.2' ]]
 [[ $(docker exec "$container" php -r 'echo PHP_VERSION;') == '8.3.38' ]]
 [[ $(wp post get "$post_id" --field=post_status) == publish ]]
